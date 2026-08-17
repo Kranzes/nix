@@ -11,9 +11,9 @@ run nixpkgs#hello`) or in flake input specifications in `flake.nix`
 files. The latter are automatically resolved to full URLs and recorded
 in the flake's `flake.lock` file.
 
-In addition, the flake registry allows you to redirect arbitrary flake
-references (e.g. `github:NixOS/patchelf`) to another location, such as
-a local fork.
+In addition, the system and user registries and `--override-flake`
+allow you to redirect arbitrary flake references (e.g.
+`github:NixOS/patchelf`) to another location, such as a local fork.
 
 There are multiple registries. These are, in order from lowest to
 highest precedence:
@@ -22,7 +22,9 @@ highest precedence:
   specified by the setting `flake-registry`. It is cached locally and
   updated automatically when it's older than `tarball-ttl`
   seconds. The default global registry is kept in [a GitHub
-  repository](https://github.com/NixOS/flake-registry).
+  repository](https://github.com/NixOS/flake-registry). It is only
+  used to resolve symbolic identifiers such as `nixpkgs`, and is only
+  fetched if none of the other registries resolve the identifier.
 
 * The system registry, which is shared by all users. The default
   location is `/etc/nix/registry.json`. On NixOS, the system registry

@@ -54,6 +54,13 @@ std::shared_ptr<Registry> getCustomRegistry(const Settings & settings, const std
 
 std::filesystem::path getUserRegistryPath();
 
+/**
+ * Return all registries (flag, user, system and global) in lookup
+ * order. Note that this eagerly materializes all of them, which for
+ * the global registry typically means downloading it. Use
+ * `lookupInRegistries()` to resolve a flakeref, which fetches the
+ * global registry only if it's actually needed.
+ */
 Registries getRegistries(const Settings & settings, Store & store);
 
 void overrideRegistry(const Input & from, const Input & to, const Attrs & extraAttrs);
@@ -65,8 +72,13 @@ enum class UseRegistries : int {
 };
 
 /**
- * Rewrite a flakeref using the registries. If `filter` is set, only
- * use the registries for which the filter function returns true.
+ * Rewrite a flakeref using the registries. `useRegistries` selects
+ * which registries are consulted (see `UseRegistries`).
+ *
+ * The registries are consulted in order (flag, user, system, global)
+ * and are only materialized on demand. In particular, the global
+ * registry is only fetched to resolve an indirect flakeref (e.g.
+ * `flake:nixpkgs`) that none of the preceding registries resolve.
  */
 std::pair<Input, Attrs>
 lookupInRegistries(const Settings & settings, Store & store, const Input & input, UseRegistries useRegistries);

@@ -6,6 +6,7 @@
 #include "nix/store/store-api.hh"
 #include "nix/store/local-fs-store.hh"
 
+#include <array>
 #include <nlohmann/json.hpp>
 
 namespace nix::fetchers {
@@ -163,13 +164,44 @@ static std::shared_ptr<Registry> getGlobalRegistry(const Settings & settings, St
     return reg;
 }
 
+/**
+ * The registries in the order in which they are consulted by
+ * `lookupInRegistries()`.
+ */
+static constexpr std::array registryLookupOrder{
+    Registry::Flag,
+    Registry::User,
+    Registry::System,
+    Registry::Global,
+};
+
+/**
+ * Return the registry of the given type, materializing it (i.e.
+ * reading it from disk or, for the global registry, downloading it)
+ * on first use.
+ */
+static std::shared_ptr<Registry> getRegistry(const Settings & settings, Store & store, Registry::RegistryType type)
+{
+    switch (type) {
+    case Registry::Flag:
+        return getFlagRegistry();
+    case Registry::User:
+        return getUserRegistry(settings);
+    case Registry::System:
+        return getSystemRegistry(settings);
+    case Registry::Global:
+        return getGlobalRegistry(settings, store);
+    case Registry::Custom:
+        break;
+    }
+    unreachable();
+}
+
 Registries getRegistries(const Settings & settings, Store & store)
 {
     Registries registries;
-    registries.push_back(getFlagRegistry());
-    registries.push_back(getUserRegistry(settings));
-    registries.push_back(getSystemRegistry(settings));
-    registries.push_back(getGlobalRegistry(settings, store));
+    for (auto type : registryLookupOrder)
+        registries.push_back(getRegistry(settings, store, type));
     return registries;
 }
 
@@ -189,10 +221,23 @@ restart:
     if (n > 100)
         throw Error("cycle detected in flake registry for '%s'", input.to_string());
 
-    for (auto & registry : getRegistries(settings, store)) {
-        if (useRegistries == UseRegistries::Limited
-            && !(registry->type == fetchers::Registry::Flag || registry->type == fetchers::Registry::Global))
+    /* Materialize the registries lazily, so that the global registry
+       (which typically has to be downloaded) is only fetched if none
+       of the preceding registries resolve the input. E.g. if the
+       system registry has an entry for `nixpkgs`, then resolving
+       `nixpkgs` (as happens for a `nixpkgs=flake:nixpkgs` entry in the
+       Nix search path) must not require network access. */
+    for (auto type : registryLookupOrder) {
+        if (useRegistries == UseRegistries::Limited && !(type == Registry::Flag || type == Registry::Global))
             continue;
+        /* The global registry only serves to resolve indirect flake
+           references (`flake:...`) to direct ones, so don't fetch it
+           for direct inputs. Note that this also applies after an
+           earlier registry has rewritten the input to a direct one,
+           since we then `goto restart` to look up the new input. */
+        if (type == Registry::Global && input.isDirect())
+            continue;
+        auto registry = getRegistry(settings, store, type);
         // FIXME: O(n)
         for (auto & entry : registry->entries) {
             if (entry.exact) {
